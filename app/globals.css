@@ -6,6 +6,13 @@
   --muted: #6b6b66;
   --line: #e9e4dc;
   --cream: #faf7f2;
+  --card: #ffffff;
+  --check-bg: #f3e1e8;
+}
+/* Own dark theme so browsers don't auto-darken (invert) the page */
+html { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #f1ede6; --muted: #aba69d; --line: #2f2d2a; --cream: #161615; --card: #1f1e1c; --check-bg: #2e1e22; }
 }
 
 * { box-sizing: border-box; }
@@ -23,7 +30,7 @@ html[dir="rtl"] body { font-family: var(--font-arabic), var(--font-sans), system
 .mb.embedded { min-height: 0; padding: 0; background: transparent; }
 
 .mb-card {
-  width: 100%; max-width: 480px; background: #fff; border-radius: 20px; overflow: hidden;
+  width: 100%; max-width: 480px; background: var(--card); border-radius: 20px; overflow: hidden;
   box-shadow: 0 10px 40px rgba(29, 29, 27, 0.08); border: 1px solid var(--line);
 }
 .embedded .mb-card { max-width: none; box-shadow: none; }
@@ -39,7 +46,7 @@ html[dir="rtl"] body { font-family: var(--font-arabic), var(--font-sans), system
 .mb-body h1 { margin: 0 0 10px; font-size: 28px; font-weight: 400; color: var(--red); line-height: 1.2; }
 .mb-qs { list-style: none; margin: 8px 0 16px; padding: 0; display: grid; gap: 10px; text-align: start; }
 .mb-qs li { display: flex; gap: 12px; align-items: flex-start; font-size: 16px; line-height: 1.4; }
-.mb-n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--pink); color: var(--red); font-weight: 500; font-size: 14px; display: grid; place-items: center; margin-top: -1px; }
+.mb-n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--check-bg); color: var(--red); font-weight: 500; font-size: 14px; display: grid; place-items: center; margin-top: -1px; }
 .mb-lead { margin: 0 0 24px; font-size: 15px; font-weight: 500; color: var(--ink); }
 html[dir="rtl"] .mb-body h1, html[dir="rtl"] .mb-qs li { line-height: 1.7; }
 
@@ -75,7 +82,7 @@ html[dir="rtl"] .mb-body h1, html[dir="rtl"] .mb-qs li { line-height: 1.7; }
 .mb-link { all: unset; cursor: pointer; color: var(--muted); font-size: 15px; text-decoration: underline; text-underline-offset: 3px; align-self: center; }
 
 .mb-done { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 8px 0; }
-.mb-check { width: 72px; height: 72px; border-radius: 50%; background: var(--pink); color: var(--red); display: grid; place-items: center; font-size: 36px; }
+.mb-check { width: 72px; height: 72px; border-radius: 50%; background: var(--check-bg); color: var(--red); display: grid; place-items: center; font-size: 36px; }
 .mb-done p { margin: 0; font-size: 18px; }
 
 .mb-error { margin: 14px 0 0; color: var(--red-dark); font-size: 14px; }

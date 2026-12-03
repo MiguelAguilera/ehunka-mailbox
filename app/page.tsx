@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { LANGS, LANG_LABEL, T, pickLang, type Lang } from "./i18n";
 
-const MAX_MS = 5 * 60 * 1000;
+const MAX_MS = 10 * 60 * 1000;
+// Voice quality (Telegram/WhatsApp use similar). Browser defaults are ~128 kbps, which
+// would pass Vercel's 4.5 MB body limit after ~4.5 min. Safety net: stop near MAX_BYTES.
+const BITRATE = 32000; // Opus
+const BITRATE_AAC = 48000; // Safari/iPhone (AAC needs a bit more for the same clarity)
+const MAX_BYTES = 4_000_000;
 
 // First supported wins: Firefox → ogg/opus, Chrome → webm/opus, Safari/iPhone → mp4/aac.
 const FORMATS = [
@@ -90,9 +95,17 @@ export default function Home() {
       const fmtChoice =
         FORMATS.find((f) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported?.(f.mime)) ||
         { mime: "", ext: "webm" };
-      const rec = fmtChoice.mime ? new MediaRecorder(stream, { mimeType: fmtChoice.mime }) : new MediaRecorder(stream);
+      const opts: MediaRecorderOptions = { audioBitsPerSecond: fmtChoice.ext === "m4a" ? BITRATE_AAC : BITRATE };
+      if (fmtChoice.mime) opts.mimeType = fmtChoice.mime;
+      const rec = new MediaRecorder(stream, opts);
       const chunks: Blob[] = [];
-      rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      let bytes = 0;
+      rec.ondataavailable = (e) => {
+        if (!e.data?.size) return;
+        chunks.push(e.data);
+        bytes += e.data.size;
+        if (bytes >= MAX_BYTES) stop();
+      };
       rec.onstop = () => {
         const type = rec.mimeType || fmtChoice.mime || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";

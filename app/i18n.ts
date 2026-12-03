@@ -40,7 +40,7 @@ export const T: Record<Lang, Texts> = {
     another: "Beste mezu bat bidali",
     micError: "Ezin dugu mikrofonoa erabili. Begiratu nabigatzailearen baimenak, edo ireki orri hau nabigatzailean.",
     sendError: "Ezin izan da bidali. Saiatu berriro.",
-    max: "Gehienez 5 minutu",
+    max: "Gehienez 10 minutu",
     privacy: "Ehunkako taldeak bakarrik entzungo du zure mezua. Ez dugu argitaratuko.",
   },
   es: {
@@ -60,7 +60,7 @@ export const T: Record<Lang, Texts> = {
     another: "Enviar otro mensaje",
     micError: "No podemos acceder al micrófono. Revisa los permisos del navegador, o abre esta página en tu navegador.",
     sendError: "No se ha podido enviar. Inténtalo de nuevo.",
-    max: "Máximo 5 minutos",
+    max: "Máximo 10 minutos",
     privacy: "Tu mensaje solo lo escucha el equipo de Ehunka. No lo publicamos.",
   },
   fr: {
@@ -80,7 +80,7 @@ export const T: Record<Lang, Texts> = {
     another: "Envoyer un autre message",
     micError: "Impossible d'accéder au micro. Vérifie les autorisations du navigateur, ou ouvre cette page dans ton navigateur.",
     sendError: "L'envoi a échoué. Réessaie.",
-    max: "5 minutes maximum",
+    max: "10 minutes maximum",
     privacy: "Seule l'équipe d'Ehunka écoute ton message. Nous ne le publions pas.",
   },
   ar: {
@@ -100,7 +100,7 @@ export const T: Record<Lang, Texts> = {
     another: "إرسال رسالة أخرى",
     micError: "لا يمكننا الوصول إلى الميكروفون. تحقّق من أذونات المتصفّح، أو افتح هذه الصفحة في متصفّحك.",
     sendError: "تعذّر الإرسال. حاول مرة أخرى.",
-    max: "الحد الأقصى 5 دقائق",
+    max: "الحد الأقصى 10 دقائق",
     privacy: "لا يستمع إلى رسالتك إلا فريق Ehunka. لن ننشرها.",
   },
 };

@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Work_Sans, Noto_Kufi_Arabic } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const workSans = Work_Sans({ variable: "--font-sans", subsets: ["latin"], weight: ["300", "400", "500"] });
-const kufi = Noto_Kufi_Arabic({ variable: "--font-arabic", subsets: ["arabic"], weight: ["300", "400", "500"] });
+// Fonts are bundled (variable woff2 from Google Fonts, OFL) so builds never depend on fetching them.
+const workSans = localFont({ src: "./fonts/WorkSans-latin-var.woff2", variable: "--font-sans", weight: "300 500", display: "swap" });
+const kufi = localFont({ src: "./fonts/NotoKufiArabic-arabic-var.woff2", variable: "--font-arabic", weight: "300 500", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Auzoko postontzia · Buzón del barrio · Ehunka",

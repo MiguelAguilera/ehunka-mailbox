@@ -1,368 +1,212 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LANGS, LANG_LABEL, T, pickLang, type Lang } from "./i18n";
+
+const MAX_MS = 5 * 60 * 1000;
+
+// First supported wins: Firefox → ogg/opus, Chrome → webm/opus, Safari/iPhone → mp4/aac.
+const FORMATS = [
+  { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+  { mime: "audio/webm;codecs=opus", ext: "webm" },
+  { mime: "audio/webm", ext: "webm" },
+  { mime: "audio/mp4", ext: "m4a" },
+];
+
+type Phase = "idle" | "recording" | "ready" | "sending" | "sent" | "error";
+
+function fmt(ms: number) {
+  const s = Math.floor(ms / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
 
 export default function Home() {
-  const [recording, setRecording] = useState(false);
-  const [readyToSend, setReadyToSend] = useState(false);
-  const [status, setStatus] = useState("Mantén pulsado para grabar");
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [durationMs, setDurationMs] = useState(0);
-  const [uploading, setUploading] = useState(false);
+  const [lang, setLangState] = useState<Lang>("es");
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [ms, setMs] = useState(0);
+  const [url, setUrl] = useState<string | null>(null);
+  const [embedded, setEmbedded] = useState(false);
 
-  const chunksRef = useRef<Blob[]>([]);
+  const blobRef = useRef<{ blob: Blob; ext: string } | null>(null);
   const recRef = useRef<MediaRecorder | null>(null);
-  const startTsRef = useRef<number | null>(null);
-  const timerRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const startRef = useRef(0);
 
-  useEffect(() => () => { if (blobUrl) URL.revokeObjectURL(blobUrl); }, [blobUrl]);
+  const t = T[lang];
 
-  function formatTime(ms: number) {
-    const s = Math.floor(ms / 1000);
-    const mm = String(Math.floor(s / 60)).padStart(2, "0");
-    const ss = String(s % 60).padStart(2, "0");
-    return `${mm}:${ss}`;
+  useEffect(() => {
+    setLangState(pickLang());
+    setEmbedded(window.self !== window.top);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  }, [lang]);
+
+  useEffect(() => () => {
+    if (url) URL.revokeObjectURL(url);
+  }, [url]);
+
+  function setLang(l: Lang) {
+    setLangState(l);
+    try { localStorage.setItem("ehunka-lang", l); } catch {}
   }
 
-  async function startRec() {
-    try {
-      if (!streamRef.current) {
-        streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
-      }
-      const ogg = "audio/ogg;codecs=opus";
-      const mimeType =
-        (window as any).MediaRecorder?.isTypeSupported?.(ogg) ? ogg : "audio/webm";
-
-      const rec = new MediaRecorder(streamRef.current!, { mimeType });
-      chunksRef.current = [];
-      rec.ondataavailable = (e) => { if (e.data?.size) chunksRef.current.push(e.data); };
-      rec.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: mimeType });
-        const url = URL.createObjectURL(blob);
-        setBlobUrl(prev => { if (prev) URL.revokeObjectURL(prev); return url; });
-        setReadyToSend(true);
-        setStatus("Grabación lista. Pulsa ENVIAR.");
-      };
-
-      recRef.current = rec;
-      startTsRef.current = Date.now();
-      setDurationMs(0);
-      rec.start();
-      setRecording(true);
-      setReadyToSend(false);
-      setStatus("Grabando… suelta para terminar");
-
-      if (navigator.vibrate) navigator.vibrate(10);
-      timerRef.current = window.setInterval(() => {
-        if (startTsRef.current) setDurationMs(Date.now() - startTsRef.current);
-      }, 200);
-    } catch (e: any) {
-      setStatus(`Error del micrófono: ${e?.message || e}`);
-    }
-  }
-
-  function stopRec() {
-    if (!recording) return;
-    recRef.current?.stop();
-    setRecording(false);
+  function stopTimer() {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
   }
 
-  async function postBlob(blob: Blob, filename: string) {
-    setUploading(true);
-    setStatus("Subiendo…");
-    const fd = new FormData();
-    fd.append("file", blob, filename);
+  function releaseMic() {
+    streamRef.current?.getTracks().forEach((tr) => tr.stop());
+    streamRef.current = null;
+  }
 
+  async function start() {
+    setError(null);
     try {
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error || res.statusText);
-      setStatus("¡Enviado! ✅");
-      setReadyToSend(false);
-      setBlobUrl(prev => { if (prev) URL.revokeObjectURL(prev); return null; });
-      setDurationMs(0);
-    } catch (e: any) {
-      setStatus("La subida ha fallado");
-      alert("La subida ha fallado:\n" + (e?.message || e));
-    } finally {
-      setUploading(false);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const fmtChoice =
+        FORMATS.find((f) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported?.(f.mime)) ||
+        { mime: "", ext: "webm" };
+      const rec = fmtChoice.mime ? new MediaRecorder(stream, { mimeType: fmtChoice.mime }) : new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        const type = rec.mimeType || fmtChoice.mime || "audio/webm";
+        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+        const blob = new Blob(chunks, { type: type.split(";")[0] });
+        blobRef.current = { blob, ext };
+        setUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(blob); });
+        releaseMic();
+        setPhase("ready");
+      };
+      recRef.current = rec;
+      rec.start(1000);
+      startRef.current = Date.now();
+      setMs(0);
+      setPhase("recording");
+      navigator.vibrate?.(10);
+      timerRef.current = window.setInterval(() => {
+        const el = Date.now() - startRef.current;
+        setMs(el);
+        if (el >= MAX_MS) stop();
+      }, 250);
+    } catch {
+      releaseMic();
+      setError(T[lang].micError);
+      setPhase("idle");
     }
   }
 
-  async function sendRecording() {
-    if (!blobUrl || uploading) return;
-    const resp = await fetch(blobUrl);
-    const blob = await resp.blob();
-    const isOgg = blob.type.includes("audio/ogg");
-    await postBlob(blob, isOgg ? "voice.ogg" : "voice.webm");
+  function stop() {
+    stopTimer();
+    if (recRef.current?.state === "recording") recRef.current.stop();
   }
 
-  const onPressStart = (e: React.TouchEvent | React.MouseEvent) => {
-    e.preventDefault();
-    if (!recording) startRec();
-  };
-  const onPressEnd = (e: React.TouchEvent | React.MouseEvent) => {
-    e.preventDefault();
-    if (recording) stopRec();
-  };
+  async function send() {
+    if (!blobRef.current) return;
+    setPhase("sending");
+    setError(null);
+    const fd = new FormData();
+    fd.append("file", blobRef.current.blob, `mensaje.${blobRef.current.ext}`);
+    fd.append("lang", lang);
+    fd.append("seconds", String(Math.round(ms / 1000)));
+    try {
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      if (!res.ok) throw new Error(String(res.status));
+      setPhase("sent");
+      blobRef.current = null;
+      setUrl(null);
+    } catch {
+      setError(t.sendError);
+      setPhase("ready");
+    }
+  }
+
+  function reset() {
+    blobRef.current = null;
+    setUrl(null);
+    setMs(0);
+    setError(null);
+    setPhase("idle");
+  }
+
+  const recording = phase === "recording";
 
   return (
-    <main style={styles.main}>
-      {/* page decorations */}
-      <div className="bg-decor" aria-hidden />
-
-      <section style={styles.card}>
-        <header style={styles.header}>
-          <div>
-            <h1 style={styles.h1}>Graba tu nota de voz</h1>
-            <p style={styles.sub}>Mantén pulsado para grabar. Suelta para terminar.</p>
-          </div>
-
-          <div style={styles.statusWrap} aria-live="polite" aria-atomic="true">
-            <span style={styles.statusDot(recording)} className={recording ? "pulse" : ""} />
-            <span style={styles.statusText}>
-              {recording ? "Grabando" : readyToSend ? "Lista para enviar" : "Listo"}
-            </span>
+    <main className={`mb ${embedded ? "embedded" : ""}`}>
+      <div className="mb-card">
+        <header className="mb-head">
+          <a href="https://ehunkasarea.eus" target="_top" className="mb-logo" aria-label="Ehunka">
+            <img src="/logo-white.png" alt="Ehunka · Sare Komunitarioa · Red Comunitaria" />
+          </a>
+          <div className="mb-langs" role="group" aria-label="Hizkuntza / Idioma / Langue / اللغة">
+            {LANGS.map((l) => (
+              <button key={l} className={l === lang ? "on" : ""} onClick={() => setLang(l)}
+                style={l === "ar" ? { fontFamily: "var(--font-arabic)" } : undefined}>
+                {LANG_LABEL[l]}
+              </button>
+            ))}
           </div>
         </header>
 
-        {/* Timer */}
-        <div style={styles.timerBar}>
-          <span style={styles.timerLabel}>Duración</span>
-          <span style={styles.timerValue}>
-            {recording ? formatTime(durationMs) : readyToSend ? formatTime(durationMs) : "00:00"}
-          </span>
-        </div>
+        <section className="mb-body">
+          <h1>{t.title}</h1>
+          <ol className="mb-qs">
+            {t.questions.map((q, i) => <li key={i}><span className="mb-n">{i + 1}</span><span>{q}</span></li>)}
+          </ol>
+          <p className="mb-lead">{t.lead}</p>
 
-        {/* Big press-and-hold record button */}
-        <div
-          className={`recordButton ${recording ? "active" : ""}`}
-          style={styles.recordBtn}
-          onTouchStart={onPressStart}
-          onTouchEnd={onPressEnd}
-          onTouchCancel={onPressEnd}
-          onMouseDown={onPressStart}
-          onMouseUp={onPressEnd}
-          onMouseLeave={onPressEnd}
-          role="button"
-          aria-label="Mantén pulsado para grabar"
-        >
-          <div className={`ring ${recording ? "show" : ""}`} />
-          <div style={styles.micEmoji} aria-hidden>🎤</div>
-          <div style={styles.recordText}>
-            {recording ? "Suelta para terminar" : "Mantén pulsado para grabar"}
-          </div>
-        </div>
-
-        {/* Preview */}
-        <div style={styles.preview}>
-          {blobUrl ? (
-            <>
-              <div style={styles.previewTitle}>Vista previa</div>
-              <audio src={blobUrl} controls style={styles.audio} />
-            </>
+          {phase === "sent" ? (
+            <div className="mb-done" aria-live="polite">
+              <div className="mb-check">✓</div>
+              <p>{t.thanks}</p>
+              <button className="mb-btn ghost" onClick={reset}>{t.another}</button>
+            </div>
           ) : (
-            <div style={styles.hint}>Tu grabación aparecerá aquí</div>
+            <>
+              {(phase === "idle" || phase === "recording") && (
+                <div className="mb-rec">
+                  <button
+                    className={`mb-mic ${recording ? "on" : ""}`}
+                    onClick={recording ? stop : start}
+                    aria-label={recording ? t.recording : t.tapToRecord}
+                  >
+                    {recording ? <span className="mb-stop" /> : (
+                      <svg viewBox="0 0 24 24" width="44" height="44" aria-hidden>
+                        <path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z" />
+                      </svg>
+                    )}
+                  </button>
+                  <div className="mb-status" aria-live="polite">
+                    {recording ? <><b dir="ltr">{fmt(ms)}</b> · {t.recording}</> : t.tapToRecord}
+                  </div>
+                  <div className="mb-max">{t.max}</div>
+                </div>
+              )}
+
+              {(phase === "ready" || phase === "sending") && url && (
+                <div className="mb-ready">
+                  <p className="mb-status">{t.listen}</p>
+                  <audio src={url} controls />
+                  <button className="mb-btn" onClick={send} disabled={phase === "sending"}>
+                    {phase === "sending" ? t.sending : t.send}
+                  </button>
+                  <button className="mb-link" onClick={reset} disabled={phase === "sending"}>{t.again}</button>
+                </div>
+              )}
+
+              {error && <p className="mb-error" role="alert">{error}</p>}
+            </>
           )}
-        </div>
+        </section>
 
-        {/* SEND */}
-        <button
-          className="sendBtn"
-          style={{
-            ...styles.sendBtn,
-            ...(readyToSend && !uploading ? styles.sendBtnReady : styles.sendBtnDisabled),
-          }}
-          onClick={sendRecording}
-          disabled={!readyToSend || uploading}
-        >
-          {uploading ? "Cargando…" : "ENVIAR"}
-        </button>
-      </section>
-
-      {/* keyframes & helpers */}
-      <style>{`
-        .bg-decor{
-          position: fixed;
-          inset: 0;
-          background:
-            radial-gradient(1200px 800px at 90% -10%, rgba(123, 198, 246, 0.18), transparent 60%),
-            radial-gradient(900px 600px at -10% 10%, rgba(180, 227, 214, 0.22), transparent 60%),
-            radial-gradient(800px 600px at 50% 120%, rgba(255, 221, 187, 0.18), transparent 60%);
-          pointer-events: none;
-          z-index: 0;
-        }
-        .recordButton {
-          position: relative;
-          transition: transform .15s ease, box-shadow .2s ease;
-          will-change: transform;
-        }
-        .recordButton.active {
-          transform: scale(0.98);
-        }
-        .recordButton .ring{
-          content: "";
-          position: absolute;
-          inset: -14px;
-          border-radius: 9999px;
-          opacity: 0;
-          transform: scale(0.95);
-          transition: opacity .25s ease, transform .25s ease;
-          background: radial-gradient(60% 60% at 50% 50%, rgba(120,168,255,0.18), rgba(120,168,255,0.05));
-          box-shadow:
-            0 0 0 2px rgba(120,168,255,0.15),
-            0 12px 30px rgba(120,168,255,.20);
-        }
-        .recordButton .ring.show{
-          opacity: 1;
-          transform: scale(1);
-          animation: gentlePulse 1.6s ease-in-out infinite;
-        }
-        .pulse{
-          animation: dotPulse 1.8s ease-in-out infinite;
-        }
-        @keyframes gentlePulse{
-          0% { box-shadow: 0 0 0 2px rgba(120,168,255,0.18), 0 12px 30px rgba(120,168,255,.20); }
-          50% { box-shadow: 0 0 0 6px rgba(120,168,255,0.08), 0 18px 40px rgba(120,168,255,.28); }
-          100% { box-shadow: 0 0 0 2px rgba(120,168,255,0.18), 0 12px 30px rgba(120,168,255,.20); }
-        }
-        @keyframes dotPulse{
-          0%, 100% { transform: scale(1); opacity: .9; }
-          50% { transform: scale(1.2); opacity: 1; }
-        }
-      `}</style>
+        <footer className="mb-foot">{t.privacy}</footer>
+      </div>
     </main>
   );
 }
-
-/* ---------- styles (inline + classy) ---------- */
-
-const styles: Record<string, any> = {
-  main: {
-    fontFamily: "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
-    minHeight: "100svh",
-    padding: "24px 16px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "linear-gradient(180deg, #f7f9fc 0%, #f1f5f9 100%)",
-    color: "#0f172a",
-    position: "relative",
-  },
-  card: {
-    position: "relative",
-    zIndex: 1,
-    width: "100%",
-    maxWidth: 520,
-    borderRadius: 24,
-    padding: 20,
-    background: "rgba(255,255,255,0.75)",
-    boxShadow: "0 10px 40px rgba(2, 8, 23, 0.10)",
-    backdropFilter: "saturate(180%) blur(8px)",
-    border: "1px solid rgba(15, 23, 42, 0.06)",
-  },
-  header: {
-    display: "flex",
-    justifyContent: "space-between",
-    gap: 12,
-    alignItems: "center",
-    marginBottom: 12,
-  },
-  h1: {
-    margin: 0,
-    fontSize: 22,
-    fontWeight: 700,
-    letterSpacing: 0.2,
-  },
-  sub: {
-    margin: 0,
-    marginTop: 6,
-    fontSize: 14,
-    opacity: 0.7,
-  },
-  statusWrap: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 8,
-    padding: "6px 10px",
-    borderRadius: 999,
-    background: "rgba(2, 132, 199, 0.08)",
-    border: "1px solid rgba(2, 132, 199, 0.18)",
-  },
-  statusDot: (active: boolean) => ({
-    width: 8, height: 8, borderRadius: 999,
-    background: active ? "#0284c7" : "#94a3b8",
-  }),
-  statusText: { fontSize: 13, fontWeight: 600, color: "#0f172a" },
-
-  timerBar: {
-    marginTop: 8,
-    marginBottom: 18,
-    display: "flex",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    background: "linear-gradient(180deg, rgba(241,245,249,.7), rgba(241,245,249,.4))",
-    border: "1px solid rgba(15, 23, 42, 0.06)",
-    borderRadius: 14,
-    padding: "10px 12px",
-  },
-  timerLabel: { fontSize: 12, opacity: 0.65 },
-  timerValue: { fontVariantNumeric: "tabular-nums", fontSize: 18, fontWeight: 700 },
-
-  recordBtn: {
-    width: 220,
-    height: 220,
-    borderRadius: 999,
-    background: "linear-gradient(180deg, #cfe9ff 0%, #b8d8ff 100%)",
-    boxShadow: "0 16px 40px rgba(2, 8, 23, 0.12), inset 0 2px 10px rgba(255,255,255,.7)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    textAlign: "center",
-    userSelect: "none",
-    WebkitUserSelect: "none",
-    position: "relative",
-    margin: "12px auto 8px",
-    border: "1px solid rgba(15, 23, 42, 0.06)",
-  },
-  micEmoji: { fontSize: 42, marginBottom: 6 },
-  recordText: { position: "absolute", bottom: 16, fontSize: 14, fontWeight: 600, color: "#0f172a" },
-
-  preview: {
-    width: "100%",
-    marginTop: 18,
-    borderRadius: 16,
-    padding: 14,
-    background: "linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,.7))",
-    border: "1px solid rgba(15, 23, 42, 0.06)",
-  },
-  previewTitle: { fontSize: 13, fontWeight: 700, opacity: 0.7, marginBottom: 8 },
-  audio: { width: "100%" },
-  hint: { opacity: 0.6, fontSize: 14, textAlign: "center", padding: "8px 0" },
-
-  sendBtn: {
-    width: "100%",
-    height: 56,
-    borderRadius: 16,
-    border: "1px solid rgba(15,23,42,0.06)",
-    marginTop: 16,
-    fontSize: 16,
-    fontWeight: 800,
-    transition: "transform .12s ease, box-shadow .2s ease, background .2s ease",
-    cursor: "pointer",
-  },
-  sendBtnReady: {
-    background: "linear-gradient(180deg, #b7f0d8 0%, #94e2c4 100%)",
-    boxShadow: "0 10px 28px rgba(16, 185, 129, .28)",
-    color: "#065f46",
-  },
-  sendBtnDisabled: {
-    background: "linear-gradient(180deg, #e9eef5 0%, #dee6f0 100%)",
-    color: "#6b7280",
-    boxShadow: "none",
-    cursor: "not-allowed",
-  },
-};
-

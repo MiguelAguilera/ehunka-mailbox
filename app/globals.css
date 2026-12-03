@@ -80,3 +80,4 @@ html[dir="rtl"] .mb-body h1, html[dir="rtl"] .mb-qs li { line-height: 1.7; }
 
 .mb-error { margin: 14px 0 0; color: var(--red-dark); font-size: 14px; }
 .mb-foot { margin-top: 20px; padding: 14px 24px 18px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); text-align: center; }
+body:has(.mb.embedded) { background: transparent; }

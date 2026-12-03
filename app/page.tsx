@@ -41,6 +41,24 @@ export default function Home() {
     setEmbedded(window.self !== window.top);
   }, []);
 
+  // Embedded in the Ehunka website: follow its language switch and report our height.
+  useEffect(() => {
+    if (!embedded) return;
+    const allowed = (o: string) => /^https:\/\/(www\.)?ehunkasarea\.eus$/.test(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+    const onMsg = (e: MessageEvent) => {
+      if (!allowed(e.origin)) return;
+      const l = e.data?.type === "ehunka-lang" ? e.data.lang : null;
+      if (l && (LANGS as readonly string[]).includes(l)) setLangState(l as Lang);
+    };
+    window.addEventListener("message", onMsg);
+    const card = document.querySelector(".mb-card");
+    const post = () => window.parent.postMessage({ type: "ehunka-mailbox-height", h: Math.ceil(card?.getBoundingClientRect().height || 0) + 2 }, "*");
+    const ro = new ResizeObserver(post);
+    if (card) ro.observe(card);
+    post();
+    return () => { window.removeEventListener("message", onMsg); ro.disconnect(); };
+  }, [embedded]);
+
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
@@ -140,7 +158,7 @@ export default function Home() {
   return (
     <main className={`mb ${embedded ? "embedded" : ""}`}>
       <div className="mb-card">
-        <header className="mb-head">
+        {!embedded && <header className="mb-head">
           <a href="https://ehunkasarea.eus" target="_top" className="mb-logo" aria-label="Ehunka">
             <img src="/logo-white.png" alt="Ehunka · Sare Komunitarioa · Red Comunitaria" />
           </a>
@@ -152,7 +170,7 @@ export default function Home() {
               </button>
             ))}
           </div>
-        </header>
+        </header>}
 
         <section className="mb-body">
           <h1>{t.title}</h1>
